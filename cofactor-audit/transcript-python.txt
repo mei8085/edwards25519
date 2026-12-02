@@ -1,0 +1,136 @@
+
+==============================================================================
+1. Field / curve / group constants (recomputed, no library code)
+==============================================================================
+p = 2^255 - 19 = 57896044618658097711785492504343953926634992332820282019728792003956564819949
+p mod 8 = 5   (=> (-1/p) = +1, 2^((p-1)/2) = 57896044618658097711785492504343953926634992332820282019728792003956564819948 = Legendre(2,p))
+l = 7237005577332262213973186563042994240857116359379907606001950938285454250989
+l mod 8 = 5;  l mod 4 = 1
+8*l = 57896044618658097711785492504343953926856930875039260848015607506283634007912
+d (from -121665/121666) = 37095705934669439343138083508754565189542113879843219016388785533085940283555
+d (from edwards25519.go byte constant) = 37095705934669439343138083508754565189542113879843219016388785533085940283555
+  PASS  computed d equals the d byte constant in edwards25519.go
+sqrt(-1) candidate 2^((p-1)/4) = 19681161376707505956807079304988542015446066515923890162744021073123829784752
+  squared mod p = 57896044618658097711785492504343953926634992332820282019728792003956564819948 (must be p-1 = -1)
+  Go sqrtM1 limb reconstruction = 19681161376707505956807079304988542015446066515923890162744021073123829784752
+  PASS  2^((p-1)/4)^2 == -1 mod p
+  PASS  matches sqrtM1 limbs in field/fe.go:390
+  PASS  the SqrtRatio 'non-negative' root is even (LSB=0)
+Legendre(d, p) = 57896044618658097711785492504343953926634992332820282019728792003956564819948  (1 = d is a square, -1 = non-square; this is what makes the Edwards addition law complete)
+8^-1 mod l = 2713877091499598330239944961141122840321418634767465352250731601857045344121
+(3*l + 1)//8 = 2713877091499598330239944961141122840321418634767465352250731601857045344121  (l ≡ 5 mod 8 gives this closed form)
+  PASS  8^{-1} mod l = (3l+1)/8 and 8 * that ≡ 1 mod l
+
+==============================================================================
+2. Decode the RFC 8032 generator B and confirm its prime-order role
+==============================================================================
+B = decode(5866666666666666...)
+  affine (x,y) = (15112221349535400772501151409588531511454012693041857206046113283949847762202)
+                 (46316835694926478169428394003475163141307993866256225615783033603165251855960)
+  PASS  B is on the curve
+  PASS  B re-encodes to the canonical generator bytes
+l*B = (0, 1)  (O = (0, 1))
+  PASS  l * B = O and B != O  (B generates the order-l subgroup H)
+M(B) = Enc(8B) = b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+  PASS  8B lies in the prime-order subgroup H
+  PASS  [8^{-1}_l] * (8B) = B  (x8 is a bijection on H)
+
+==============================================================================
+3. Enumerate ker(x8) = E[8], the rational 8-torsion subgroup
+==============================================================================
+  PASS  T2=(0,-1) has order 2
+  PASS  2*(sqrt(-1)_even, 0) = T2  (order 4)
+  PASS  2*(-sqrt(-1)_odd, 0) = T2  (order 4)
+  PASS  canonical encoding of (s_even,0) is 0000...0000
+  PASS  canonical encoding of (-s_odd,0) is 00..0080
+sqrt(1+d) mod p exists: True
+  PASS  solved an order-8 generator Q8 with 2 Q8 = P4_even
+
+ k  order-of-kQ  canonical encoding (hex)                          M(enc)=Enc(8P)
+ 0   1             0100000000000000000000000000000000000000000000000000000000000000   0100000000000000000000000000000000000000000000000000000000000000
+ 1   8             c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa   0100000000000000000000000000000000000000000000000000000000000000
+ 2   4             0000000000000000000000000000000000000000000000000000000000000000   0100000000000000000000000000000000000000000000000000000000000000
+ 3   8             26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85   0100000000000000000000000000000000000000000000000000000000000000
+ 4   2             ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f   0100000000000000000000000000000000000000000000000000000000000000
+ 5   8             26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05   0100000000000000000000000000000000000000000000000000000000000000
+ 6   4             0000000000000000000000000000000000000000000000000000000000000080   0100000000000000000000000000000000000000000000000000000000000000
+ 7   8             c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a   0100000000000000000000000000000000000000000000000000000000000000
+  PASS  E[8] has 8 distinct canonical encodings
+  PASS  every E[8] point satisfies 8T = O
+  PASS  M maps all 8 torsion encodings to the identity encoding 0100...00
+  PASS  repo TestMultByCofactor vector 26e8...fc85 is one of the 8 E[8] encodings
+  repo low-order vector has order 8 (TestMultByCofactor only asserts 8*P == O)
+  PASS  table contains O encoding 0100...00
+  PASS  table contains T2 encoding ecff...ff7f
+  PASS  table contains P4_even encoding 0000...0000
+  PASS  table contains P4_odd encoding 00...0080
+
+==============================================================================
+4. Fiber of M over a normal H identity: class {B + T : T in E[8]}
+==============================================================================
+common mapped identity M(B) = b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+
+ original identity P = B + T_i                      original encoding        M(P)
+ T0 (ord 1)  5866666666666666666666666666666666666666666666666666666666666666  b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+ T1 (ord 8)  13661d745ad63221ca5da0456fa618713511dc60668aa464e55b09a20ff7fc1d  b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+ T2 (ord 4)  5252cc0a7f208133b620acbd4537eba2a4123bf0a8c2e4f980c3b31bb69765ea  b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+ T3 (ord 8)  55ae61520ca466adcc4ae4a32dc1633a5d749c64a5b50f136fc3469f27e487e6  b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+ T4 (ord 2)  9599999999999999999999999999999999999999999999999999999999999999  b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+ T5 (ord 8)  da99e28ba529cdde35a25fba9059e78ecaee239f99755b9b1aa4f65df00803e2  b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+ T6 (ord 4)  9bad33f580df7ecc49df5342bac8145d5bedc40f573d1b067f3c4ce449689a15  b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+ T7 (ord 8)  98519eadf35b995233b51b5cd23e9cc5a28b639b5a4af0ec903cb960d81b7819  b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+  PASS  all 8 distinct originals B+T_i map to the SAME mapped identity M(B)
+  PASS  the 8 preimages have 8 distinct canonical original encodings
+  PASS  M(P+Q) = M(P) + M(Q)  (x8 is a group homomorphism)
+  PASS  M is injective on H: M(kB) distinct for k=1..16
+
+==============================================================================
+5. The three predicates, judged separately
+==============================================================================
+case                             decode canonical re-encode                                                M(e)
+canonical identity O             True   0100000000000000000000000000000000000000000000000000000000000000   0100000000000000000000000000000000000000000000000000000000000000
+non-canonical y=1,sign-          True   0100000000000000000000000000000000000000000000000000000000000000   0100000000000000000000000000000000000000000000000000000000000000
+non-canonical y=p+1,sign-        True   0100000000000000000000000000000000000000000000000000000000000000   0100000000000000000000000000000000000000000000000000000000000000
+repo invalid vector efff...7f    False  -                                                                  -
+all-zero (order-4 P4_even)       True   0000000000000000000000000000000000000000000000000000000000000000   0100000000000000000000000000000000000000000000000000000000000000
+all-zero sign bit (P4_odd)       True   0000000000000000000000000000000000000000000000000000000000000080   0100000000000000000000000000000000000000000000000000000000000000
+repo low-order 26e8...c85        True   26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85   0100000000000000000000000000000000000000000000000000000000000000
+generator B                      True   5866666666666666666666666666666666666666666666666666666666666666   b4b937fca95b2f1e93e41e62fc3c78818ff38a66096fad6e7973e5c90006d321
+  PASS  invalid vector fails decoding (SetBytes error)
+  PASS  both non-canonical identity encodings decode to the SAME point O
+  PASS  Bytes() canonicalizes both aliases to 0100...00
+
+Predicate matrix (True/False):
+  PASS  O_canon vs O_noncannon_sign: OrigEq=True and MappedEq=True
+  PASS  O_canon vs O_noncannon_yp1: OrigEq=True and MappedEq=True
+  PASS  O_canon vs P4_allzero: OrigEq=False but MappedEq=True (collision)
+  PASS  P4_allzero vs P4_sign80: OrigEq=False but MappedEq=True (collision)
+  PASS  T_26e8 vs O_canon (orig): OrigEq=False but MappedEq=True (collision)
+  info  T_26e8 vs O_canon (mapped)             OrigEq=False MappedEq=True
+  PASS  B vs B+T0=B (same original): OrigEq=True and MappedEq=True
+  PASS  B vs B+T1 (torsion shift): OrigEq=False but MappedEq=True (collision)
+  info  B vs B+T1 (mapped)                     OrigEq=False MappedEq=True
+
+probe circulating vector c7176a703d4d815452183b109c14993c19750e6d51973f8a369b62595c947a00
+  -> decodes; canonical=c7176a703d4d815452183b109c14993c19750e6d51973f8a369b62595c947a00; order(<=8)=None; M=705af44723d5756781bbcc88119309c74c5a8980223c8504efa424482e3d50d7; in derived E[8] table=False
+  PASS  the 8 torsion encodings are 8 DISTINCT original points
+  PASS  yet their mapped identities are all EQUAL
+
+==============================================================================
+6. Kernel / quotient summary
+==============================================================================
+G = E(F_p), |G| = 8*l (l prime, l odd => v2(|G|)=3)
+psi: G -> G, psi(P) = 8P
+ker psi = G[8] = <Q8> = ['0100000000000000000000000000000000000000000000000000000000000000', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa', '0000000000000000000000000000000000000000000000000000000000000000', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85', 'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05', '0000000000000000000000000000000000000000000000000000000000000080', 'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a']
+im psi  = H = the unique subgroup of order l = <B>
+G ≅ E[8] × H (coprime orders); psi kills E[8] and is x8 on H,
+which is an automorphism because gcd(8,l)=1, inverse scalar 8^-1 mod l.
+Fiber size of M = |ker psi| = 8 for every mapped identity.
+Information lost by M: the E[8] coset label t in Z/8 (3 bits),
+i.e. which torsion translate P = H' + T was submitted; the original
+32-byte encoding is not recoverable from M(e).
+
+==============================================================================
+DONE
+==============================================================================
+All independent algebra checks passed.
