@@ -114,6 +114,113 @@ func (v *Point) bytesMontgomery(buf *[32]byte) []byte {
 	return copyFieldElement(buf, &u)
 }
 
+// scalarOrderLowBits is q = l - 2^252 =
+// 27742317777372353535851937790883648493, the low 252 bits of the prime group
+// order l. It is a reduced scalar (q < l), so it can be parsed with
+// SetCanonicalBytes, and it is shared read-only across callers.
+//
+// The Scalar type can't represent l itself: every Scalar is reduced modulo l,
+// so l reduces to zero, which would make an [l]P check a no-op. The subgroup
+// check instead evaluates [l]P as [2^252]P + [q]P with orderMult.
+var scalarOrderLowBits = func() *Scalar {
+	s, err := new(Scalar).SetCanonicalBytes([]byte{
+		0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
+		0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	})
+	if err != nil {
+		panic("edwards25519: invalid hardcoded group order low bits: " + err.Error())
+	}
+	return s
+}()
+
+// orderMult returns [l]p, where l is the prime order of the edwards25519
+// group. The scalar l is out of the Scalar value range, so the multiplication
+// uses the decomposition l = 2^252 + q and computes [2^252]p + [q]p.
+func orderMult(p *Point) *Point {
+	// [2^252]p: 252 point doublings.
+	hi := new(Point).Set(p)
+	for i := 0; i < 252; i++ {
+		hi.Double(hi)
+	}
+	lo := new(Point).ScalarMult(scalarOrderLowBits, p)
+	return new(Point).Add(hi, lo)
+}
+
+// SetBytesStrict sets v to the point encoded by x, applying the strict public
+// key acceptance policy required when a compressed Edwards point is used as a
+// long-term public key. A successful result carries the following guarantees:
+//
+//   - x is the unique canonical 32-byte encoding of the point, per RFC 8032,
+//     Section 5.1.2: the y-coordinate is reduced modulo the field prime and
+//     the sign bit is only set when the x-coordinate is non-zero;
+//   - the point is on the edwards25519 curve;
+//   - the point is a non-trivial element of the prime-order subgroup, that is
+//     it is not the identity and its order divides the group prime l.
+//
+// If x fails any of the checks, SetBytesStrict returns nil and an error, and
+// neither the receiver v nor the input slice x are modified. Otherwise,
+// SetBytesStrict returns v.
+//
+// SetBytesStrict is an opt-in, stricter alternative to SetBytes. SetBytes
+// keeps accepting non-canonical encodings and the identity, and the rest of
+// the group operations keep their existing semantics; points accepted by
+// SetBytesStrict are ordinary Points, and behave identically in every
+// subsequent operation, including canonical re-encoding with Bytes.
+func (v *Point) SetBytesStrict(x []byte) (*Point, error) {
+	// Decode into a temporary Point so that a rejection leaves v untouched.
+	// SetBytes itself never mutates its input and leaves the receiver
+	// unchanged on error, so x is preserved throughout.
+	p, err := new(Point).SetBytes(x)
+	if err != nil {
+		return nil, err
+	}
+
+	// Reject non-canonical encodings: a valid point has exactly one canonical
+	// encoding, which Bytes reproduces byte-for-byte. SetBytes also accepts
+	// unreduced field elements and an x-coordinate of zero with the sign bit
+	// set, both of which fail this comparison.
+	if !slices.Equal(x, p.Bytes()) {
+		return nil, errors.New("edwards25519: non-canonical point encoding")
+	}
+
+	// Reject the identity and every other non-trivial-order (torsion) point.
+	//
+	// The edwards25519 group E has order 8*l and is the internal direct
+	// product of the prime-order subgroup E[l] of order l and the torsion
+	// subgroup E[8] of order 8. A point P is a non-trivial element of E[l] if
+	// and only if P is not the identity and [l]P is the identity:
+	//
+	//   - for P in E[l], [l]P = O by definition;
+	//   - for a torsion point T of order d dividing 8, [l]T = [l mod d]T,
+	//     and l is coprime to 8 (l mod 8 = 5), so [l]T = O only if T = O;
+	//   - a mixed point P_l + T_t with a non-zero torsion component maps to
+	//     [l]T_t, which is non-zero by the previous point.
+	if p.Equal(identity) == 1 {
+		return nil, errors.New("edwards25519: public key is the identity point")
+	}
+	if orderMult(p).Equal(identity) != 1 {
+		return nil, errors.New("edwards25519: public key is not in the prime-order subgroup")
+	}
+
+	return v.Set(p), nil
+}
+
+// SetCanonicalBytes sets v to the point canonically encoded by x, and returns
+// v. It is an alias for SetBytesStrict: in addition to requiring x to be the
+// unique canonical encoding of a point on the curve, it requires the point to
+// be a non-trivial element of the prime-order subgroup.
+//
+// If x is not a valid, canonical encoding of a non-trivial prime-order point,
+// SetCanonicalBytes returns nil and an error and the receiver is unchanged.
+//
+// This mirrors the naming of Scalar.SetCanonicalBytes, which applies the same
+// unique-encoding policy to scalar inputs.
+func (v *Point) SetCanonicalBytes(x []byte) (*Point, error) {
+	return v.SetBytesStrict(x)
+}
+
 // MultByCofactor sets v = 8 * p, and returns v.
 func (v *Point) MultByCofactor(p *Point) *Point {
 	checkInitialized(p)
